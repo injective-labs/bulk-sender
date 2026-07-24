@@ -26,6 +26,8 @@ type EthereumProvider = {
 };
 
 type NetworkKey = "mainnet" | "testnet";
+type FlowStep = 1 | 2;
+type AmountMode = "same" | "custom";
 
 const NETWORKS = {
   mainnet: {
@@ -240,6 +242,9 @@ function errorMessage(error: unknown) {
 export default function Home() {
   const [recipients, setRecipients] = useState<Recipient[]>(INITIAL_ROWS);
   const [nextId, setNextId] = useState(2);
+  const [step, setStep] = useState<FlowStep>(1);
+  const [amountMode, setAmountMode] = useState<AmountMode>("same");
+  const [sameAmount, setSameAmount] = useState("");
   const [network, setNetwork] = useState<NetworkKey>("mainnet");
   const [account, setAccount] = useState("");
   const [walletChainId, setWalletChainId] = useState("");
@@ -259,41 +264,45 @@ export default function Home() {
         addressInfo: inspectAddress(recipient.address),
         amountWei: (() => {
           try {
-            const value = parseUnits(recipient.amount);
+            const value = parseUnits(
+              amountMode === "same" ? sameAmount : recipient.amount,
+            );
             return value > 0n ? value : null;
           } catch {
             return null;
           }
         })(),
       })),
-    [recipients],
+    [amountMode, recipients, sameAmount],
   );
 
-  const readyRecipients = analyzed.filter(
+  const enteredRecipients = analyzed.filter((recipient) =>
+    recipient.address.trim(),
+  );
+  const validAddressCount = enteredRecipients.filter(
+    (recipient) => recipient.addressInfo.valid,
+  ).length;
+  const allAddressesValid =
+    enteredRecipients.length > 0 &&
+    enteredRecipients.every((recipient) => recipient.addressInfo.valid);
+  const readyRecipients = enteredRecipients.filter(
     (recipient) => recipient.addressInfo.valid && recipient.amountWei,
   );
-  const convertedCount = analyzed.filter(
+  const convertedCount = enteredRecipients.filter(
     (recipient) => recipient.addressInfo.converted,
   ).length;
   const totalValue = readyRecipients.reduce(
     (total, recipient) => total + (recipient.amountWei ?? 0n),
     0n,
   );
-  const hasPartialInput = analyzed.some(
-    (recipient) => recipient.address.trim() || recipient.amount.trim(),
-  );
   const allEnteredRowsValid =
-    hasPartialInput &&
-    analyzed
-      .filter((recipient) => recipient.address.trim() || recipient.amount.trim())
-      .every(
-        (recipient) => recipient.addressInfo.valid && recipient.amountWei,
-      );
+    allAddressesValid && readyRecipients.length === enteredRecipients.length;
   const selectedNetwork = NETWORKS[network];
   const isCorrectNetwork =
     walletChainId.toLowerCase() === selectedNetwork.chainId.toLowerCase();
   const canSend =
     Boolean(account) &&
+    step === 2 &&
     isCorrectNetwork &&
     allEnteredRowsValid &&
     confirmed &&
@@ -346,7 +355,7 @@ export default function Home() {
   useEffect(() => {
     setEstimatedFee(null);
     setConfirmed(false);
-  }, [recipients, network]);
+  }, [amountMode, network, recipients, sameAmount]);
 
   function updateRecipient(
     id: number,
@@ -389,11 +398,11 @@ export default function Home() {
     event.preventDefault();
 
     const imported = lines.map((line, index) => {
-      const [address = "", amount = ""] = line.split(/[\s,;\t]+/);
+      const [address = ""] = line.split(/[\s,;\t]+/);
       return {
         id: index === 0 ? targetId : nextId + index - 1,
         address,
-        amount: /^\d+(?:\.\d+)?$/.test(amount) ? amount : "",
+        amount: "",
       };
     });
 
@@ -402,8 +411,6 @@ export default function Home() {
         (recipient) => recipient.id === targetId,
       );
       if (targetIndex < 0) return current;
-      const existingAmount = current[targetIndex].amount;
-      if (!imported[0].amount) imported[0].amount = existingAmount;
       return [
         ...current.slice(0, targetIndex),
         ...imported,
@@ -415,6 +422,32 @@ export default function Home() {
     setNotice(
       `${lines.length} address lines added. Address types were detected automatically.`,
     );
+  }
+
+  function continueToAmounts() {
+    if (!allAddressesValid) {
+      setStatus("error");
+      setNotice("Fix invalid recipient addresses before continuing.");
+      return;
+    }
+    setRecipients((current) =>
+      current.filter((recipient) => recipient.address.trim()),
+    );
+    setStep(2);
+    setStatus("idle");
+    setNotice("");
+  }
+
+  function selectAmountMode(mode: AmountMode) {
+    setAmountMode(mode);
+    if (mode === "custom" && sameAmount) {
+      setRecipients((current) =>
+        current.map((recipient) => ({
+          ...recipient,
+          amount: recipient.amount || sameAmount,
+        })),
+      );
+    }
   }
 
   async function ensureNetwork(target: NetworkKey) {
@@ -624,130 +657,284 @@ export default function Home() {
 
       <section className="workspace" aria-label="Batch transfer workspace">
         <div className="editor-panel">
-          <div className="section-heading">
-            <div>
-              <p className="section-kicker">RECIPIENT MANIFEST</p>
-              <h2>Recipient list</h2>
-            </div>
-            <div className="heading-actions">
-              <span className="paste-badge">PASTE ONE ADDRESS PER LINE</span>
-              <span className="count-badge">{readyRecipients.length} VALID</span>
-            </div>
+          <div className="flow-steps" aria-label="Transfer setup progress">
+            <button
+              className={step === 1 ? "active" : "complete"}
+              onClick={() => setStep(1)}
+              type="button"
+            >
+              <span>01</span>
+              <strong>Recipients</strong>
+            </button>
+            <span className="flow-line" aria-hidden="true" />
+            <button
+              className={step === 2 ? "active" : ""}
+              disabled={!allAddressesValid}
+              onClick={() => setStep(2)}
+              type="button"
+            >
+              <span>02</span>
+              <strong>Amounts</strong>
+            </button>
           </div>
 
-          <div className="paste-guide">
-            <span className="paste-guide-mark">⌘V</span>
-            <p>
-              Paste a newline-separated list into any address field. One line
-              becomes one recipient. Optional format: <code>address, amount</code>.
-            </p>
-          </div>
-
-          <div className="recipient-table">
-            <div className="table-labels" aria-hidden="true">
-              <span># / ADDRESS / AUTO-DETECT</span>
-              <span>AMOUNT</span>
-              <span />
-            </div>
-            {analyzed.map((recipient, index) => {
-              const hasAddress = Boolean(recipient.address.trim());
-              return (
-                <div className="recipient-row" key={recipient.id}>
-                  <span className="row-number">
-                    {String(index + 1).padStart(2, "0")}
-                  </span>
-                  <div className="address-field">
-                    <label htmlFor={`address-${recipient.id}`}>
-                      Recipient address {index + 1}
-                    </label>
-                    <div
-                      className={`address-input-shell ${
-                        hasAddress
-                          ? recipient.addressInfo.valid
-                            ? "valid"
-                            : "invalid"
-                          : ""
-                      }`}
-                    >
-                      <input
-                        id={`address-${recipient.id}`}
-                        value={recipient.address}
-                        onChange={(event) =>
-                          updateRecipient(
-                            recipient.id,
-                            "address",
-                            event.target.value,
-                          )
-                        }
-                        onPaste={(event) =>
-                          pasteAddressLines(event, recipient.id)
-                        }
-                        placeholder="Paste 0x… or inj1…"
-                        autoComplete="off"
-                        spellCheck={false}
-                      />
-                      <span
-                        className="address-tag"
-                        title={recipient.addressInfo.message}
-                      >
-                        {!hasAddress
-                          ? "AUTO"
-                          : recipient.addressInfo.converted
-                            ? "COSMOS"
-                            : recipient.addressInfo.valid
-                              ? "EVM"
-                              : "INVALID"}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="amount-field">
-                    <label htmlFor={`amount-${recipient.id}`}>Amount</label>
-                    <div className="amount-input">
-                      <input
-                        id={`amount-${recipient.id}`}
-                        inputMode="decimal"
-                        value={recipient.amount}
-                        onChange={(event) =>
-                          updateRecipient(
-                            recipient.id,
-                            "amount",
-                            event.target.value.replace(/[^\d.]/g, ""),
-                          )
-                        }
-                        placeholder="0.00"
-                      />
-                      <span>INJ</span>
-                    </div>
-                  </div>
-                  <button
-                    className="remove-button"
-                    aria-label={`Remove recipient ${index + 1}`}
-                    onClick={() => removeRecipient(recipient.id)}
-                    type="button"
-                  >
-                    ×
-                  </button>
+          {step === 1 ? (
+            <>
+              <div className="section-heading step-heading">
+                <div>
+                  <p className="section-kicker">STEP 01 / RECIPIENTS</p>
+                  <h2>Add recipient addresses</h2>
                 </div>
-              );
-            })}
-          </div>
+                <div className="heading-actions">
+                  <span className="paste-badge">ONE ADDRESS PER LINE</span>
+                  <span className="count-badge">
+                    {validAddressCount} VALID
+                  </span>
+                </div>
+              </div>
 
-          <button className="add-button" onClick={addRecipient} type="button">
-            <span>＋</span>
-            Add recipient
-          </button>
+              <div className="paste-guide">
+                <span className="paste-guide-mark">⌘V</span>
+                <p>
+                  Paste a newline-separated list into the field below. Every
+                  address becomes its own row and is labeled automatically.
+                </p>
+              </div>
 
-          <div className="conversion-note">
-            <span className="conversion-symbol">↔</span>
-            <div>
-              <strong>Address conversion stays in your browser</strong>
-              <p>
-                Injective `inj1…` and `0x…` addresses are two representations
-                of the same 20-byte account. Hover the COSMOS tag to inspect
-                the converted address.
-              </p>
-            </div>
-          </div>
+              <div className="recipient-table address-table">
+                <div className="table-labels address-labels" aria-hidden="true">
+                  <span># / ADDRESS / AUTO-DETECT</span>
+                  <span />
+                </div>
+                {analyzed.map((recipient, index) => {
+                  const hasAddress = Boolean(recipient.address.trim());
+                  return (
+                    <div
+                      className="recipient-row address-only-row"
+                      key={recipient.id}
+                    >
+                      <span className="row-number">
+                        {String(index + 1).padStart(2, "0")}
+                      </span>
+                      <div className="address-field">
+                        <label htmlFor={`address-${recipient.id}`}>
+                          Recipient address {index + 1}
+                        </label>
+                        <div
+                          className={`address-input-shell ${
+                            hasAddress
+                              ? recipient.addressInfo.valid
+                                ? "valid"
+                                : "invalid"
+                              : ""
+                          }`}
+                        >
+                          <input
+                            id={`address-${recipient.id}`}
+                            value={recipient.address}
+                            onChange={(event) =>
+                              updateRecipient(
+                                recipient.id,
+                                "address",
+                                event.target.value,
+                              )
+                            }
+                            onPaste={(event) =>
+                              pasteAddressLines(event, recipient.id)
+                            }
+                            placeholder="Paste 0x… or inj1…"
+                            autoComplete="off"
+                            spellCheck={false}
+                          />
+                          <span
+                            className="address-tag"
+                            title={recipient.addressInfo.message}
+                          >
+                            {!hasAddress
+                              ? "AUTO"
+                              : recipient.addressInfo.converted
+                                ? "COSMOS"
+                                : recipient.addressInfo.valid
+                                  ? "EVM"
+                                  : "INVALID"}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        className="remove-button"
+                        aria-label={`Remove recipient ${index + 1}`}
+                        onClick={() => removeRecipient(recipient.id)}
+                        type="button"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <button
+                className="add-button"
+                onClick={addRecipient}
+                type="button"
+              >
+                <span>＋</span>
+                Add recipient
+              </button>
+
+              <div className="conversion-note">
+                <span className="conversion-symbol">↔</span>
+                <div>
+                  <strong>Address conversion stays in your browser</strong>
+                  <p>
+                    Injective `inj1…` and `0x…` addresses are two
+                    representations of the same 20-byte account. Hover the
+                    COSMOS tag to inspect the converted address.
+                  </p>
+                </div>
+              </div>
+
+              <div className="step-footer">
+                <span>
+                  {enteredRecipients.length
+                    ? `${validAddressCount} of ${enteredRecipients.length} addresses ready`
+                    : "Paste at least one recipient address"}
+                </span>
+                <button
+                  type="button"
+                  onClick={continueToAmounts}
+                  disabled={!allAddressesValid}
+                >
+                  Continue to amounts
+                  <b>→</b>
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="section-heading step-heading">
+                <div>
+                  <p className="section-kicker">STEP 02 / AMOUNTS</p>
+                  <h2>Set transfer amounts</h2>
+                </div>
+                <button
+                  className="back-button"
+                  onClick={() => setStep(1)}
+                  type="button"
+                >
+                  ← Edit recipients
+                </button>
+              </div>
+
+              <div className="amount-mode-grid" role="radiogroup">
+                <button
+                  className={amountMode === "same" ? "active" : ""}
+                  onClick={() => selectAmountMode("same")}
+                  role="radio"
+                  aria-checked={amountMode === "same"}
+                  type="button"
+                >
+                  <span className="mode-radio" aria-hidden="true" />
+                  <strong>Same amount</strong>
+                  <small>Every recipient receives one fixed amount.</small>
+                </button>
+                <button
+                  className={amountMode === "custom" ? "active" : ""}
+                  onClick={() => selectAmountMode("custom")}
+                  role="radio"
+                  aria-checked={amountMode === "custom"}
+                  type="button"
+                >
+                  <span className="mode-radio" aria-hidden="true" />
+                  <strong>Custom amounts</strong>
+                  <small>Set an individual amount for every recipient.</small>
+                </button>
+              </div>
+
+              {amountMode === "same" ? (
+                <div className="same-amount-card">
+                  <div>
+                    <p>AMOUNT PER RECIPIENT</p>
+                    <span>
+                      Applied to all {enteredRecipients.length} recipients
+                    </span>
+                  </div>
+                  <label htmlFor="same-amount">Amount per recipient</label>
+                  <div className="large-amount-input">
+                    <input
+                      id="same-amount"
+                      inputMode="decimal"
+                      value={sameAmount}
+                      onChange={(event) =>
+                        setSameAmount(
+                          event.target.value.replace(/[^\d.]/g, ""),
+                        )
+                      }
+                      placeholder="0.00"
+                      autoFocus
+                    />
+                    <span>INJ</span>
+                  </div>
+                  <div className="amount-equation">
+                    <span>{enteredRecipients.length} recipients</span>
+                    <b>×</b>
+                    <span>{sameAmount || "0"} INJ each</span>
+                    <b>=</b>
+                    <strong>{formatUnits(totalValue, 6)} INJ total</strong>
+                  </div>
+                </div>
+              ) : (
+                <div className="custom-amounts">
+                  <div className="custom-table-labels" aria-hidden="true">
+                    <span>RECIPIENT</span>
+                    <span>AMOUNT</span>
+                  </div>
+                  {enteredRecipients.map((recipient, index) => (
+                    <div className="custom-amount-row" key={recipient.id}>
+                      <span className="row-number">
+                        {String(index + 1).padStart(2, "0")}
+                      </span>
+                      <div className="custom-recipient">
+                        <code title={recipient.address}>
+                          {shortenAddress(recipient.address, 12, 8)}
+                        </code>
+                        <span>
+                          {recipient.addressInfo.converted ? "COSMOS" : "EVM"}
+                        </span>
+                      </div>
+                      <div className="amount-input">
+                        <label htmlFor={`amount-${recipient.id}`}>
+                          Amount for recipient {index + 1}
+                        </label>
+                        <input
+                          id={`amount-${recipient.id}`}
+                          inputMode="decimal"
+                          value={recipient.amount}
+                          onChange={(event) =>
+                            updateRecipient(
+                              recipient.id,
+                              "amount",
+                              event.target.value.replace(/[^\d.]/g, ""),
+                            )
+                          }
+                          placeholder="0.00"
+                        />
+                        <span>INJ</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="amount-step-note">
+                <span>02</span>
+                <p>
+                  Amounts remain editable until your wallet opens. Review the
+                  total and run a simulation before signing.
+                </p>
+              </div>
+            </>
+          )}
         </div>
 
         <aside className="summary-panel">
@@ -755,15 +942,16 @@ export default function Home() {
             <p className="section-kicker">TRANSFER PROOF</p>
             <h2>Transfer summary</h2>
             <p className="summary-description">
-              The official Injective Multicall3 contract executes every
-              transfer atomically: all succeed, or all revert.
+              {step === 1
+                ? "Validate the complete recipient list before assigning amounts."
+                : "The official Injective Multicall3 contract executes every transfer atomically: all succeed, or all revert."}
             </p>
           </div>
 
           <div className="summary-list">
             <div>
               <span>Valid recipients</span>
-              <strong>{readyRecipients.length}</strong>
+              <strong>{validAddressCount}</strong>
             </div>
             <div>
               <span>Converted addresses</span>
@@ -776,12 +964,28 @@ export default function Home() {
                 <small>#{selectedNetwork.chainIdDecimal}</small>
               </strong>
             </div>
+            <div>
+              <span>Amount method</span>
+              <strong>
+                {step === 1
+                  ? "Not set"
+                  : amountMode === "same"
+                    ? "Same amount"
+                    : "Custom amounts"}
+              </strong>
+            </div>
           </div>
 
           <div className="total-card">
             <span>Total transfer value</span>
-            <strong>{formatUnits(totalValue, 6)}</strong>
-            <em>INJ</em>
+            {step === 1 ? (
+              <strong className="set-later">Set in step 02</strong>
+            ) : (
+              <>
+                <strong>{formatUnits(totalValue, 6)}</strong>
+                <em>INJ</em>
+              </>
+            )}
           </div>
 
           <div className="balance-row">
@@ -801,41 +1005,52 @@ export default function Home() {
             className="simulate-button"
             type="button"
             onClick={estimateTransaction}
-            disabled={!allEnteredRowsValid || status === "estimating"}
+            disabled={
+              step !== 2 || !allEnteredRowsValid || status === "estimating"
+            }
           >
             {status === "estimating"
               ? "Simulating onchain…"
               : "Simulate transaction / Estimate gas"}
           </button>
 
-          <label className="confirm-row">
-            <input
-              type="checkbox"
-              checked={confirmed}
-              onChange={(event) => setConfirmed(event.target.checked)}
-            />
-            <span className="check-ui" aria-hidden="true" />
-            <span>
-              I reviewed every address and amount and understand that onchain
-              transfers cannot be reversed.
-            </span>
-          </label>
+          {step === 2 && (
+            <>
+              <label className="confirm-row">
+                <input
+                  type="checkbox"
+                  checked={confirmed}
+                  onChange={(event) => setConfirmed(event.target.checked)}
+                />
+                <span className="check-ui" aria-hidden="true" />
+                <span>
+                  I reviewed every address and amount and understand that
+                  onchain transfers cannot be reversed.
+                </span>
+              </label>
 
-          <button
-            className="send-button"
-            disabled={!canSend}
-            onClick={sendBatch}
-            type="button"
-          >
-            <span>
-              {status === "signing"
-                ? "Waiting for wallet signature…"
-                : "Send one batch transaction"}
-            </span>
-            <span className="send-arrow">↗</span>
-          </button>
+              <button
+                className="send-button"
+                disabled={!canSend}
+                onClick={sendBatch}
+                type="button"
+              >
+                <span>
+                  {status === "signing"
+                    ? "Waiting for wallet signature…"
+                    : "Send one batch transaction"}
+                </span>
+                <span className="send-arrow">↗</span>
+              </button>
+            </>
+          )}
 
-          {!account && (
+          {step === 1 && (
+            <p className="action-hint">
+              Complete step 01 to unlock amount settings
+            </p>
+          )}
+          {step === 2 && !account && (
             <p className="action-hint">Connect a wallet to simulate and send</p>
           )}
           {account && !isCorrectNetwork && (

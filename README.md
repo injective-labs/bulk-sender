@@ -7,6 +7,8 @@ with one wallet signature and freely mix `0x…` and `inj1…` addresses.
 
 - Paste any number of addresses, one address per line
 - Automatically validate and label EVM and Injective Cosmos addresses
+- Confirm recipients first, then configure transfer amounts in a separate step
+- Choose one fixed amount for every recipient or enter custom amounts per address
 - Convert Injective Bech32 (`inj1…`) addresses to 20-byte EVM addresses locally
 - Send one atomic batch through the official Injective Multicall3 deployment
 - Switch between Mainnet (Chain ID `1776`) and Testnet (Chain ID `1439`)

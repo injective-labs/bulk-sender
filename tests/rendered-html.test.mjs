@@ -19,7 +19,8 @@ test("renders the Injective batch sender", async () => {
   assert.match(html, /<title>INJ BATCH/);
   assert.match(html, /One transaction/);
   assert.match(html, /Every recipient/);
-  assert.match(html, /PASTE ONE ADDRESS PER LINE/);
+  assert.match(html, /STEP 01 \/ RECIPIENTS/);
+  assert.match(html, /Continue to amounts/);
   assert.match(html, /Injective EVM/);
   assert.doesNotMatch(html, /[\u3400-\u9fff]/);
   assert.doesNotMatch(html, /codex-preview/);
