@@ -1,30 +1,33 @@
 # INJ BATCH
 
-Injective EVM 原生 INJ 批量发送器。一次钱包签名即可向多个地址原子发送，
-支持 `0x…` 与 `inj1…` 地址混合输入。
+An atomic native INJ multisender for Injective EVM. Send to many recipients
+with one wallet signature and freely mix `0x…` and `inj1…` addresses.
 
-## 核心能力
+## Features
 
-- 自动验证并将 Injective Bech32 (`inj1…`) 地址转换为 20 字节 EVM 地址
-- 原始 Cosmos 地址和转换结果同时展示并标记
-- 通过 Injective 官方部署的 Multicall3 `aggregate3Value` 一笔批量发送
-- Mainnet（Chain ID `1776`）与 Testnet（Chain ID `1439`）切换
-- 钱包连接、网络添加/切换、余额读取、Gas 模拟与区块浏览器链接
-- 非托管：不接触私钥，地址解析与交易构建都在浏览器本地完成
+- Paste any number of addresses, one address per line
+- Automatically validate and label EVM and Injective Cosmos addresses
+- Convert Injective Bech32 (`inj1…`) addresses to 20-byte EVM addresses locally
+- Send one atomic batch through the official Injective Multicall3 deployment
+- Switch between Mainnet (Chain ID `1776`) and Testnet (Chain ID `1439`)
+- Connect a wallet, read its balance, simulate gas, and open the transaction in
+  Blockscout
+- Non-custodial: private keys never leave the wallet
 
-## 运行
+## Run locally
 
 ```bash
 npm install
 npm run dev
 ```
 
-## 安全说明
+## Safety
 
-当前版本仅发送 Injective EVM 原生 INJ。所有子转账原子执行：任一收款目标拒绝
-接收，整笔交易会回滚。普通 Cosmos Hub `cosmos1…` 地址不会被直接转换，因为其
-地址派生方式不同；只有 Injective 的 `inj1…` 地址与 EVM 地址是一对一映射。
+The current version sends native INJ on Injective EVM. Every child transfer is
+atomic: if one target rejects the transfer, the complete transaction reverts.
+Generic Cosmos Hub `cosmos1…` addresses are rejected because their derivation
+scheme differs. Only Injective `inj1…` addresses map directly to EVM addresses.
 
-网络参数与 Multicall3 地址来自
+Network parameters and the Multicall3 address come from the
 [Injective EVM Network Information](https://docs.injective.network/developers-evm/network-information)
-和 [Injective FAQ](https://docs.injective.network/faq)。
+and [Injective FAQ](https://docs.injective.network/faq).

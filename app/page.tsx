@@ -1,6 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import {
+  type ClipboardEvent,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 
 type Recipient = {
   id: number;
@@ -24,14 +29,14 @@ type NetworkKey = "mainnet" | "testnet";
 
 const NETWORKS = {
   mainnet: {
-    label: "主网",
+    label: "Mainnet",
     chainId: "0x6f0",
     chainIdDecimal: 1776,
     rpcUrl: "https://sentry.evm-rpc.injective.network/",
     explorer: "https://blockscout.injective.network",
   },
   testnet: {
-    label: "测试网",
+    label: "Testnet",
     chainId: "0x59f",
     chainIdDecimal: 1439,
     rpcUrl: "https://k8s.testnet.json-rpc.injective.network/",
@@ -42,11 +47,7 @@ const NETWORKS = {
 const MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976CA11";
 const AGGREGATE3_VALUE_SELECTOR = "174dea71";
 const BECH32_CHARS = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
-const INITIAL_ROWS: Recipient[] = [
-  { id: 1, address: "", amount: "" },
-  { id: 2, address: "", amount: "" },
-  { id: 3, address: "", amount: "" },
-];
+const INITIAL_ROWS: Recipient[] = [{ id: 1, address: "", amount: "" }];
 
 function getProvider(): EthereumProvider | undefined {
   if (typeof window === "undefined") return undefined;
@@ -83,7 +84,9 @@ function convertBits(data: number[], fromBits: number, toBits: number) {
   const maxValue = (1 << toBits) - 1;
 
   for (const value of data) {
-    if (value < 0 || value >>> fromBits !== 0) throw new Error("地址编码无效");
+    if (value < 0 || value >>> fromBits !== 0) {
+      throw new Error("Invalid address encoding");
+    }
     accumulator = (accumulator << fromBits) | value;
     bits += fromBits;
     while (bits >= toBits) {
@@ -93,7 +96,7 @@ function convertBits(data: number[], fromBits: number, toBits: number) {
   }
 
   if (bits >= fromBits || ((accumulator << (toBits - bits)) & maxValue) !== 0) {
-    throw new Error("地址填充位无效");
+    throw new Error("Invalid address padding");
   }
 
   return result;
@@ -102,27 +105,27 @@ function convertBits(data: number[], fromBits: number, toBits: number) {
 function decodeInjectiveAddress(address: string) {
   const normalized = address.trim().toLowerCase();
   if (address !== address.toLowerCase() && address !== address.toUpperCase()) {
-    throw new Error("地址不能混用大小写");
+    throw new Error("Mixed-case Bech32 address");
   }
   const separator = normalized.lastIndexOf("1");
   if (separator < 1 || separator + 7 > normalized.length) {
-    throw new Error("Injective 地址格式不完整");
+    throw new Error("Incomplete Injective address");
   }
   const hrp = normalized.slice(0, separator);
-  if (hrp !== "inj") throw new Error("仅支持 inj1… 格式的 Cosmos 地址");
+  if (hrp !== "inj") throw new Error("Only inj1… Cosmos addresses are supported");
 
   const words = [...normalized.slice(separator + 1)].map((char) => {
     const value = BECH32_CHARS.indexOf(char);
-    if (value < 0) throw new Error("Injective 地址包含无效字符");
+    if (value < 0) throw new Error("Invalid character in Injective address");
     return value;
   });
 
   if (bech32Polymod([...expandHrp(hrp), ...words]) !== 1) {
-    throw new Error("Injective 地址校验失败");
+    throw new Error("Injective checksum failed");
   }
 
   const bytes = convertBits(words.slice(0, -6), 5, 8);
-  if (bytes.length !== 20) throw new Error("Injective 地址长度无效");
+  if (bytes.length !== 20) throw new Error("Invalid Injective address length");
   return `0x${bytes.map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
@@ -133,7 +136,7 @@ function inspectAddress(value: string) {
       valid: false,
       converted: false,
       evmAddress: "",
-      message: "等待输入",
+      message: "Address type is detected automatically",
     };
   }
   if (/^0x[0-9a-fA-F]{40}$/.test(address)) {
@@ -141,7 +144,7 @@ function inspectAddress(value: string) {
       valid: true,
       converted: false,
       evmAddress: address,
-      message: "EVM 地址",
+      message: "EVM address",
     };
   }
   if (/^[a-zA-Z0-9]+1/.test(address)) {
@@ -151,14 +154,14 @@ function inspectAddress(value: string) {
         valid: true,
         converted: true,
         evmAddress,
-        message: "INJ COSMOS → EVM",
+        message: `Converted to ${evmAddress}`,
       };
     } catch (error) {
       return {
         valid: false,
         converted: false,
         evmAddress: "",
-        message: error instanceof Error ? error.message : "地址无效",
+        message: error instanceof Error ? error.message : "Invalid address",
       };
     }
   }
@@ -166,17 +169,19 @@ function inspectAddress(value: string) {
     valid: false,
     converted: false,
     evmAddress: "",
-    message: "请输入 0x… 或 inj1… 地址",
+    message: "Enter a 0x… or inj1… address",
   };
 }
 
 function parseUnits(value: string, decimals = 18) {
   const clean = value.trim();
   if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(clean)) {
-    throw new Error("金额格式无效");
+    throw new Error("Invalid amount");
   }
   const [whole, fraction = ""] = clean.split(".");
-  if (fraction.length > decimals) throw new Error("金额最多支持 18 位小数");
+  if (fraction.length > decimals) {
+    throw new Error("Amounts support up to 18 decimal places");
+  }
   return BigInt(whole) * 10n ** BigInt(decimals) +
     BigInt(fraction.padEnd(decimals, "0") || "0");
 }
@@ -223,23 +228,23 @@ function encodeAggregate3Value(calls: { address: string; value: bigint }[]) {
 function errorMessage(error: unknown) {
   if (typeof error === "object" && error && "message" in error) {
     const message = String((error as { message: unknown }).message);
-    if (/user rejected|user denied/i.test(message)) return "你已取消钱包请求";
-    if (/insufficient funds/i.test(message)) return "钱包余额不足";
+    if (/user rejected|user denied/i.test(message)) {
+      return "The wallet request was cancelled";
+    }
+    if (/insufficient funds/i.test(message)) return "Insufficient wallet balance";
     return message.length > 140 ? `${message.slice(0, 140)}…` : message;
   }
-  return "操作未完成，请稍后重试";
+  return "The operation could not be completed. Please try again.";
 }
 
 export default function Home() {
   const [recipients, setRecipients] = useState<Recipient[]>(INITIAL_ROWS);
-  const [nextId, setNextId] = useState(4);
+  const [nextId, setNextId] = useState(2);
   const [network, setNetwork] = useState<NetworkKey>("mainnet");
   const [account, setAccount] = useState("");
   const [walletChainId, setWalletChainId] = useState("");
   const [balance, setBalance] = useState<bigint | null>(null);
   const [estimatedFee, setEstimatedFee] = useState<bigint | null>(null);
-  const [bulkOpen, setBulkOpen] = useState(false);
-  const [bulkText, setBulkText] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [status, setStatus] = useState<
     "idle" | "connecting" | "estimating" | "signing" | "submitted" | "error"
@@ -370,9 +375,53 @@ export default function Home() {
     });
   }
 
+  function pasteAddressLines(
+    event: ClipboardEvent<HTMLInputElement>,
+    targetId: number,
+  ) {
+    const pasted = event.clipboardData.getData("text");
+    const lines = pasted
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+
+    if (lines.length <= 1) return;
+    event.preventDefault();
+
+    const imported = lines.map((line, index) => {
+      const [address = "", amount = ""] = line.split(/[\s,;\t]+/);
+      return {
+        id: index === 0 ? targetId : nextId + index - 1,
+        address,
+        amount: /^\d+(?:\.\d+)?$/.test(amount) ? amount : "",
+      };
+    });
+
+    setRecipients((current) => {
+      const targetIndex = current.findIndex(
+        (recipient) => recipient.id === targetId,
+      );
+      if (targetIndex < 0) return current;
+      const existingAmount = current[targetIndex].amount;
+      if (!imported[0].amount) imported[0].amount = existingAmount;
+      return [
+        ...current.slice(0, targetIndex),
+        ...imported,
+        ...current.slice(targetIndex + 1),
+      ];
+    });
+    setNextId((current) => current + lines.length - 1);
+    setStatus("idle");
+    setNotice(
+      `${lines.length} address lines added. Address types were detected automatically.`,
+    );
+  }
+
   async function ensureNetwork(target: NetworkKey) {
     const provider = getProvider();
-    if (!provider) throw new Error("未检测到 EVM 钱包，请先安装 MetaMask");
+    if (!provider) {
+      throw new Error("No EVM wallet detected. Install MetaMask to continue.");
+    }
     const targetNetwork = NETWORKS[target];
     try {
       await provider.request({
@@ -416,7 +465,9 @@ export default function Home() {
     const provider = getProvider();
     if (!provider) {
       setStatus("error");
-      setNotice("未检测到 EVM 钱包，请安装 MetaMask 或使用钱包内置浏览器");
+      setNotice(
+        "No EVM wallet detected. Install MetaMask or use a wallet browser.",
+      );
       return;
     }
     setStatus("connecting");
@@ -451,7 +502,7 @@ export default function Home() {
 
   function buildTransaction() {
     if (!allEnteredRowsValid || readyRecipients.length === 0) {
-      throw new Error("请先修正收款地址或金额");
+      throw new Error("Fix every recipient address and amount before continuing");
     }
     const calls = readyRecipients.map((recipient) => ({
       address: recipient.addressInfo.evmAddress,
@@ -486,7 +537,7 @@ export default function Home() {
       const fee = BigInt(String(gas)) * BigInt(String(gasPrice));
       setEstimatedFee(fee);
       setStatus("idle");
-      setNotice("链上模拟通过，可以安全进入钱包确认");
+      setNotice("Simulation passed. The transaction is ready for wallet review.");
     } catch (error) {
       setStatus("error");
       setNotice(errorMessage(error));
@@ -511,7 +562,9 @@ export default function Home() {
       });
       setTxHash(String(hash));
       setStatus("submitted");
-      setNotice("批量交易已广播，所有转账将在同一笔交易中原子执行");
+      setNotice(
+        "Batch submitted. Every transfer will execute atomically in one transaction.",
+      );
       setConfirmed(false);
     } catch (error) {
       setStatus("error");
@@ -519,32 +572,10 @@ export default function Home() {
     }
   }
 
-  function importBulk() {
-    const parsed = bulkText
-      .split(/\n+/)
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line, index) => {
-        const [address = "", amount = ""] = line.split(/[\s,;，；\t]+/);
-        return { id: nextId + index, address, amount };
-      });
-    if (!parsed.length) {
-      setNotice("请粘贴至少一行“地址, 金额”");
-      setStatus("error");
-      return;
-    }
-    setRecipients(parsed);
-    setNextId(nextId + parsed.length);
-    setBulkOpen(false);
-    setBulkText("");
-    setStatus("idle");
-    setNotice(`已导入 ${parsed.length} 个收款条目`);
-  }
-
   return (
     <main className="app-shell">
       <header className="topbar">
-        <a className="brand" href="#top" aria-label="INJ Batch 首页">
+        <a className="brand" href="#top" aria-label="INJ Batch home">
           <span className="brand-mark" aria-hidden="true">
             I/
           </span>
@@ -552,7 +583,7 @@ export default function Home() {
         </a>
 
         <div className="header-actions">
-          <div className="network-switch" aria-label="选择 Injective 网络">
+          <div className="network-switch" aria-label="Select Injective network">
             {(Object.keys(NETWORKS) as NetworkKey[]).map((key) => (
               <button
                 key={key}
@@ -567,80 +598,55 @@ export default function Home() {
           </div>
           <button className="wallet-button" onClick={connectWallet} type="button">
             <span className="wallet-status" data-connected={Boolean(account)} />
-            {account ? shortenAddress(account) : "连接钱包"}
+            {account ? shortenAddress(account) : "Connect wallet"}
           </button>
         </div>
       </header>
 
       <section className="hero" id="top">
         <div>
-          <p className="eyebrow">INJECTIVE EVM · ATOMIC MULTISEND</p>
+          <p className="eyebrow">INJECTIVE EVM / ATOMIC MULTISEND</p>
           <h1>
-            一笔，
+            One transaction.
             <br />
-            发给所有人。
+            Every recipient.
           </h1>
         </div>
         <div className="hero-note">
           <span className="note-index">01</span>
           <p>
-            支持 <b>0x</b> 与 <b>inj1</b> 地址混合输入。
+            Paste <b>0x</b> and <b>inj1</b> addresses together.
             <br />
-            Cosmos 地址会被本地转换并清晰标记。
+            Every line is detected and labeled instantly.
           </p>
         </div>
       </section>
 
-      <section className="workspace" aria-label="批量转账工作区">
+      <section className="workspace" aria-label="Batch transfer workspace">
         <div className="editor-panel">
           <div className="section-heading">
             <div>
               <p className="section-kicker">RECIPIENT MANIFEST</p>
-              <h2>收款清单</h2>
+              <h2>Recipient list</h2>
             </div>
             <div className="heading-actions">
-              <button
-                className="text-button"
-                onClick={() => setBulkOpen((current) => !current)}
-                type="button"
-              >
-                {bulkOpen ? "收起粘贴区" : "批量粘贴"}
-              </button>
-              <span className="count-badge">{readyRecipients.length} 有效</span>
+              <span className="paste-badge">PASTE ONE ADDRESS PER LINE</span>
+              <span className="count-badge">{readyRecipients.length} VALID</span>
             </div>
           </div>
 
-          {bulkOpen && (
-            <div className="bulk-box">
-              <div className="bulk-copy">
-                <div>
-                  <strong>快速导入</strong>
-                  <span>每行一个地址与金额，以逗号或空格分隔</span>
-                </div>
-                <code>inj1… , 12.5</code>
-              </div>
-              <textarea
-                aria-label="批量粘贴地址与金额"
-                value={bulkText}
-                onChange={(event) => setBulkText(event.target.value)}
-                placeholder={
-                  "inj1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx, 2.5\n0x0000000000000000000000000000000000000000, 1"
-                }
-                rows={5}
-              />
-              <div className="bulk-actions">
-                <span>将替换当前清单</span>
-                <button type="button" onClick={importBulk}>
-                  解析并导入
-                </button>
-              </div>
-            </div>
-          )}
+          <div className="paste-guide">
+            <span className="paste-guide-mark">⌘V</span>
+            <p>
+              Paste a newline-separated list into any address field. One line
+              becomes one recipient. Optional format: <code>address, amount</code>.
+            </p>
+          </div>
 
           <div className="recipient-table">
             <div className="table-labels" aria-hidden="true">
-              <span># / 收款地址</span>
-              <span>金额</span>
+              <span># / ADDRESS / AUTO-DETECT</span>
+              <span>AMOUNT</span>
               <span />
             </div>
             {analyzed.map((recipient, index) => {
@@ -652,24 +658,10 @@ export default function Home() {
                   </span>
                   <div className="address-field">
                     <label htmlFor={`address-${recipient.id}`}>
-                      收款地址 {index + 1}
+                      Recipient address {index + 1}
                     </label>
-                    <input
-                      id={`address-${recipient.id}`}
-                      value={recipient.address}
-                      onChange={(event) =>
-                        updateRecipient(
-                          recipient.id,
-                          "address",
-                          event.target.value,
-                        )
-                      }
-                      placeholder="0x… 或 inj1…"
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
                     <div
-                      className={`address-meta ${
+                      className={`address-input-shell ${
                         hasAddress
                           ? recipient.addressInfo.valid
                             ? "valid"
@@ -677,23 +669,39 @@ export default function Home() {
                           : ""
                       }`}
                     >
-                      <span>
-                        {hasAddress && recipient.addressInfo.valid ? "✓" : "·"}
+                      <input
+                        id={`address-${recipient.id}`}
+                        value={recipient.address}
+                        onChange={(event) =>
+                          updateRecipient(
+                            recipient.id,
+                            "address",
+                            event.target.value,
+                          )
+                        }
+                        onPaste={(event) =>
+                          pasteAddressLines(event, recipient.id)
+                        }
+                        placeholder="Paste 0x… or inj1…"
+                        autoComplete="off"
+                        spellCheck={false}
+                      />
+                      <span
+                        className="address-tag"
+                        title={recipient.addressInfo.message}
+                      >
+                        {!hasAddress
+                          ? "AUTO"
+                          : recipient.addressInfo.converted
+                            ? "COSMOS"
+                            : recipient.addressInfo.valid
+                              ? "EVM"
+                              : "INVALID"}
                       </span>
-                      {recipient.addressInfo.message}
-                      {recipient.addressInfo.converted && (
-                        <code>
-                          {shortenAddress(
-                            recipient.addressInfo.evmAddress,
-                            10,
-                            7,
-                          )}
-                        </code>
-                      )}
                     </div>
                   </div>
                   <div className="amount-field">
-                    <label htmlFor={`amount-${recipient.id}`}>金额</label>
+                    <label htmlFor={`amount-${recipient.id}`}>Amount</label>
                     <div className="amount-input">
                       <input
                         id={`amount-${recipient.id}`}
@@ -713,7 +721,7 @@ export default function Home() {
                   </div>
                   <button
                     className="remove-button"
-                    aria-label={`删除收款条目 ${index + 1}`}
+                    aria-label={`Remove recipient ${index + 1}`}
                     onClick={() => removeRecipient(recipient.id)}
                     type="button"
                   >
@@ -726,15 +734,17 @@ export default function Home() {
 
           <button className="add-button" onClick={addRecipient} type="button">
             <span>＋</span>
-            添加收款地址
+            Add recipient
           </button>
 
           <div className="conversion-note">
             <span className="conversion-symbol">↔</span>
             <div>
-              <strong>地址转换只发生在你的浏览器里</strong>
+              <strong>Address conversion stays in your browser</strong>
               <p>
-                `inj1…` 与 `0x…` 在 Injective 上是一对一表示；原始地址和转换结果都会保留展示。
+                Injective `inj1…` and `0x…` addresses are two representations
+                of the same 20-byte account. Hover the COSMOS tag to inspect
+                the converted address.
               </p>
             </div>
           </div>
@@ -743,23 +753,24 @@ export default function Home() {
         <aside className="summary-panel">
           <div className="summary-top">
             <p className="section-kicker">TRANSFER PROOF</p>
-            <h2>发送摘要</h2>
+            <h2>Transfer summary</h2>
             <p className="summary-description">
-              交易通过 Injective 官方 Multicall3 合约原子执行：全部成功，或全部回滚。
+              The official Injective Multicall3 contract executes every
+              transfer atomically: all succeed, or all revert.
             </p>
           </div>
 
           <div className="summary-list">
             <div>
-              <span>有效地址</span>
+              <span>Valid recipients</span>
               <strong>{readyRecipients.length}</strong>
             </div>
             <div>
-              <span>已转换地址</span>
+              <span>Converted addresses</span>
               <strong>{convertedCount}</strong>
             </div>
             <div>
-              <span>网络</span>
+              <span>Network</span>
               <strong>
                 Injective {selectedNetwork.label}
                 <small>#{selectedNetwork.chainIdDecimal}</small>
@@ -768,20 +779,20 @@ export default function Home() {
           </div>
 
           <div className="total-card">
-            <span>本次发送总额</span>
+            <span>Total transfer value</span>
             <strong>{formatUnits(totalValue, 6)}</strong>
             <em>INJ</em>
           </div>
 
           <div className="balance-row">
-            <span>钱包余额</span>
+            <span>Wallet balance</span>
             <b>{balance === null ? "—" : `${formatUnits(balance, 5)} INJ`}</b>
           </div>
           <div className="balance-row">
-            <span>预估网络费</span>
+            <span>Estimated network fee</span>
             <b>
               {estimatedFee === null
-                ? "尚未模拟"
+                ? "Not simulated"
                 : `≈ ${formatUnits(estimatedFee, 7)} INJ`}
             </b>
           </div>
@@ -792,7 +803,9 @@ export default function Home() {
             onClick={estimateTransaction}
             disabled={!allEnteredRowsValid || status === "estimating"}
           >
-            {status === "estimating" ? "链上模拟中…" : "模拟交易 · 预估 Gas"}
+            {status === "estimating"
+              ? "Simulating onchain…"
+              : "Simulate transaction / Estimate gas"}
           </button>
 
           <label className="confirm-row">
@@ -802,7 +815,10 @@ export default function Home() {
               onChange={(event) => setConfirmed(event.target.checked)}
             />
             <span className="check-ui" aria-hidden="true" />
-            <span>我已复核所有地址与金额，了解链上转账不可撤回。</span>
+            <span>
+              I reviewed every address and amount and understand that onchain
+              transfers cannot be reversed.
+            </span>
           </label>
 
           <button
@@ -812,13 +828,15 @@ export default function Home() {
             type="button"
           >
             <span>
-              {status === "signing" ? "等待钱包签名…" : "一笔批量发送"}
+              {status === "signing"
+                ? "Waiting for wallet signature…"
+                : "Send one batch transaction"}
             </span>
             <span className="send-arrow">↗</span>
           </button>
 
           {!account && (
-            <p className="action-hint">连接钱包后即可模拟并发送</p>
+            <p className="action-hint">Connect a wallet to simulate and send</p>
           )}
           {account && !isCorrectNetwork && (
             <button
@@ -826,7 +844,7 @@ export default function Home() {
               onClick={() => ensureNetwork(network)}
               type="button"
             >
-              钱包网络不一致 · 点击切换
+              Wrong wallet network / Switch now
             </button>
           )}
 
@@ -844,7 +862,7 @@ export default function Home() {
               target="_blank"
               rel="noreferrer"
             >
-              查看交易 {shortenAddress(txHash, 10, 8)}
+              View transaction {shortenAddress(txHash, 10, 8)}
               <span>↗</span>
             </a>
           )}
@@ -865,7 +883,8 @@ export default function Home() {
       <footer>
         <span>NON-CUSTODIAL / NO PRIVATE KEY STORAGE</span>
         <p>
-          INJ BATCH 不托管资产。地址解析与交易构建均在本地完成，最终由你的钱包签名。
+          INJ BATCH never takes custody. Address parsing and transaction
+          construction happen locally; your wallet provides the final signature.
         </p>
         <span>BUILT FOR INJECTIVE EVM</span>
       </footer>
