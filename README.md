@@ -5,7 +5,8 @@ with one wallet signature and freely mix `0x…` and `inj1…` addresses.
 
 ## Features
 
-- Paste any number of addresses, one address per line
+- Paste any number of addresses into one multiline field, one address per line
+- Show a three-address example that disappears when the field receives focus
 - Automatically validate and label EVM and Injective Cosmos addresses
 - Confirm recipients first, then configure transfer amounts in a separate step
 - Choose one fixed amount for every recipient or enter custom amounts per address

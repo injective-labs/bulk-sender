@@ -1,11 +1,6 @@
 "use client";
 
-import {
-  type ClipboardEvent,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
+import { useEffect, useMemo, useState } from "react";
 
 type Recipient = {
   id: number;
@@ -50,6 +45,11 @@ const MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976CA11";
 const AGGREGATE3_VALUE_SELECTOR = "174dea71";
 const BECH32_CHARS = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 const INITIAL_ROWS: Recipient[] = [{ id: 1, address: "", amount: "" }];
+const ADDRESS_EXAMPLE = [
+  "0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
+  "inj14au322k9munkmx5wrchz9q30juf5wjgz2cfqku",
+  "0x8ba1f109551bD432803012645Ac136ddd64DBA72",
+].join("\n");
 
 function getProvider(): EthereumProvider | undefined {
   if (typeof window === "undefined") return undefined;
@@ -241,7 +241,8 @@ function errorMessage(error: unknown) {
 
 export default function Home() {
   const [recipients, setRecipients] = useState<Recipient[]>(INITIAL_ROWS);
-  const [nextId, setNextId] = useState(2);
+  const [addressText, setAddressText] = useState("");
+  const [addressInputFocused, setAddressInputFocused] = useState(false);
   const [step, setStep] = useState<FlowStep>(1);
   const [amountMode, setAmountMode] = useState<AmountMode>("same");
   const [sameAmount, setSameAmount] = useState("");
@@ -369,59 +370,29 @@ export default function Home() {
     );
   }
 
-  function addRecipient() {
-    setRecipients((current) => [
-      ...current,
-      { id: nextId, address: "", amount: "" },
-    ]);
-    setNextId((current) => current + 1);
-  }
-
-  function removeRecipient(id: number) {
-    setRecipients((current) => {
-      if (current.length === 1) return [{ id, address: "", amount: "" }];
-      return current.filter((recipient) => recipient.id !== id);
-    });
-  }
-
-  function pasteAddressLines(
-    event: ClipboardEvent<HTMLInputElement>,
-    targetId: number,
-  ) {
-    const pasted = event.clipboardData.getData("text");
-    const lines = pasted
+  function updateAddressList(value: string) {
+    setAddressText(value);
+    const lines = value
       .split(/\r?\n/)
       .map((line) => line.trim())
-      .filter(Boolean);
-
-    if (lines.length <= 1) return;
-    event.preventDefault();
-
-    const imported = lines.map((line, index) => {
-      const [address = ""] = line.split(/[\s,;\t]+/);
-      return {
-        id: index === 0 ? targetId : nextId + index - 1,
-        address,
-        amount: "",
-      };
-    });
+      .filter(Boolean)
+      .map((line) => line.split(/[\s,;\t]+/)[0]);
 
     setRecipients((current) => {
-      const targetIndex = current.findIndex(
-        (recipient) => recipient.id === targetId,
-      );
-      if (targetIndex < 0) return current;
-      return [
-        ...current.slice(0, targetIndex),
-        ...imported,
-        ...current.slice(targetIndex + 1),
-      ];
+      if (!lines.length) return INITIAL_ROWS;
+      return lines.map((address, index) => {
+        const existing =
+          current.find((recipient) => recipient.address === address) ??
+          current[index];
+        return {
+          id: index + 1,
+          address,
+          amount: existing?.amount ?? "",
+        };
+      });
     });
-    setNextId((current) => current + lines.length - 1);
     setStatus("idle");
-    setNotice(
-      `${lines.length} address lines added. Address types were detected automatically.`,
-    );
+    setNotice("");
   }
 
   function continueToAmounts() {
@@ -696,91 +667,83 @@ export default function Home() {
               <div className="paste-guide">
                 <span className="paste-guide-mark">⌘V</span>
                 <p>
-                  Paste a newline-separated list into the field below. Every
-                  address becomes its own row and is labeled automatically.
+                  Paste or type a newline-separated list below. The three-line
+                  example disappears as soon as the field is active.
                 </p>
               </div>
 
-              <div className="recipient-table address-table">
-                <div className="table-labels address-labels" aria-hidden="true">
-                  <span># / ADDRESS / AUTO-DETECT</span>
-                  <span />
+              <div className="address-textarea-block">
+                <label htmlFor="recipient-addresses">
+                  <span>RECIPIENT ADDRESSES</span>
+                  <small>ONE ADDRESS PER LINE</small>
+                </label>
+                <textarea
+                  id="recipient-addresses"
+                  value={addressText}
+                  onChange={(event) => updateAddressList(event.target.value)}
+                  onFocus={() => setAddressInputFocused(true)}
+                  onBlur={() => setAddressInputFocused(false)}
+                  placeholder={addressInputFocused ? "" : ADDRESS_EXAMPLE}
+                  rows={8}
+                  spellCheck={false}
+                  autoComplete="off"
+                  aria-describedby="recipient-address-help"
+                />
+                <div className="textarea-footer" id="recipient-address-help">
+                  <span>EVM 0x… + Injective Cosmos inj1…</span>
+                  <strong>{enteredRecipients.length} ADDRESSES</strong>
                 </div>
-                {analyzed.map((recipient, index) => {
-                  const hasAddress = Boolean(recipient.address.trim());
-                  return (
-                    <div
-                      className="recipient-row address-only-row"
-                      key={recipient.id}
-                    >
+              </div>
+
+              {enteredRecipients.length > 0 && (
+                <div className="detected-addresses">
+                  <div className="detected-heading">
+                    <span>DETECTED RECIPIENTS</span>
+                    <strong>
+                      {validAddressCount}/{enteredRecipients.length} VALID
+                    </strong>
+                  </div>
+                  {enteredRecipients.map((recipient, index) => (
+                    <div className="detected-row" key={recipient.id}>
                       <span className="row-number">
                         {String(index + 1).padStart(2, "0")}
                       </span>
-                      <div className="address-field">
-                        <label htmlFor={`address-${recipient.id}`}>
-                          Recipient address {index + 1}
-                        </label>
-                        <div
-                          className={`address-input-shell ${
-                            hasAddress
-                              ? recipient.addressInfo.valid
-                                ? "valid"
-                                : "invalid"
-                              : ""
-                          }`}
+                      <code title={recipient.address}>
+                        {shortenAddress(recipient.address, 16, 10)}
+                      </code>
+                      {recipient.addressInfo.converted && (
+                        <code
+                          className="converted-address"
+                          title={recipient.addressInfo.evmAddress}
                         >
-                          <input
-                            id={`address-${recipient.id}`}
-                            value={recipient.address}
-                            onChange={(event) =>
-                              updateRecipient(
-                                recipient.id,
-                                "address",
-                                event.target.value,
-                              )
-                            }
-                            onPaste={(event) =>
-                              pasteAddressLines(event, recipient.id)
-                            }
-                            placeholder="Paste 0x… or inj1…"
-                            autoComplete="off"
-                            spellCheck={false}
-                          />
-                          <span
-                            className="address-tag"
-                            title={recipient.addressInfo.message}
-                          >
-                            {!hasAddress
-                              ? "AUTO"
-                              : recipient.addressInfo.converted
-                                ? "COSMOS"
-                                : recipient.addressInfo.valid
-                                  ? "EVM"
-                                  : "INVALID"}
-                          </span>
-                        </div>
-                      </div>
-                      <button
-                        className="remove-button"
-                        aria-label={`Remove recipient ${index + 1}`}
-                        onClick={() => removeRecipient(recipient.id)}
-                        type="button"
+                          →{" "}
+                          {shortenAddress(
+                            recipient.addressInfo.evmAddress,
+                            8,
+                            6,
+                          )}
+                        </code>
+                      )}
+                      <span
+                        className={`detected-type ${
+                          recipient.addressInfo.valid
+                            ? recipient.addressInfo.converted
+                              ? "cosmos"
+                              : "evm"
+                            : "invalid"
+                        }`}
+                        title={recipient.addressInfo.message}
                       >
-                        ×
-                      </button>
+                        {recipient.addressInfo.valid
+                          ? recipient.addressInfo.converted
+                            ? "COSMOS"
+                            : "EVM"
+                          : "INVALID"}
+                      </span>
                     </div>
-                  );
-                })}
-              </div>
-
-              <button
-                className="add-button"
-                onClick={addRecipient}
-                type="button"
-              >
-                <span>＋</span>
-                Add recipient
-              </button>
+                  ))}
+                </div>
+              )}
 
               <div className="conversion-note">
                 <span className="conversion-symbol">↔</span>
