@@ -13,8 +13,9 @@ with one wallet signature and freely mix `0x…` and `inj1…` addresses.
 - Convert Injective Bech32 (`inj1…`) addresses to 20-byte EVM addresses locally
 - Send one atomic batch through the official Injective Multicall3 deployment
 - Switch between Mainnet (Chain ID `1776`) and Testnet (Chain ID `1439`)
-- Connect a wallet, read its balance, simulate gas, and open the transaction in
-  Blockscout
+- Connect only through INJ Pass, read its balance, simulate gas, request a
+  passkey-secured signature, and open the transaction in Blockscout
+- Reuse the authenticated INJ Pass host wallet when running as a mini-app
 - Non-custodial: private keys never leave the wallet
 
 ## Run locally
@@ -23,6 +24,10 @@ with one wallet signature and freely mix `0x…` and `inj1…` addresses.
 npm install
 npm run dev
 ```
+
+The production INJ Pass embed URL is used by default. To point at a local or
+staging INJ Pass frontend, copy `.env.example` to `.env.local` and change
+`NEXT_PUBLIC_INJPASS_EMBED_URL`.
 
 ## Safety
 

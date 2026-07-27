@@ -1,23 +1,20 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  connectInjpass,
+  disconnectInjpass,
+  getInjpassEip1193,
+  isInjpassMiniApp,
+  subscribeToInjpassHostSession,
+  type Eip1193Provider,
+  type InjPassConnection,
+} from "@/app/lib/injpass";
 
 type Recipient = {
   id: number;
   address: string;
   amount: string;
-};
-
-type EthereumProvider = {
-  request: (args: {
-    method: string;
-    params?: unknown[];
-  }) => Promise<unknown>;
-  on?: (event: string, handler: (...args: unknown[]) => void) => void;
-  removeListener?: (
-    event: string,
-    handler: (...args: unknown[]) => void,
-  ) => void;
 };
 
 type NetworkKey = "mainnet" | "testnet";
@@ -50,11 +47,6 @@ const ADDRESS_EXAMPLE = [
   "inj14au322k9munkmx5wrchz9q30juf5wjgz2cfqku",
   "0x8ba1f109551bD432803012645Ac136ddd64DBA72",
 ].join("\n");
-
-function getProvider(): EthereumProvider | undefined {
-  if (typeof window === "undefined") return undefined;
-  return (window as unknown as { ethereum?: EthereumProvider }).ethereum;
-}
 
 function bech32Polymod(values: number[]) {
   const generators = [
@@ -228,13 +220,27 @@ function encodeAggregate3Value(calls: { address: string; value: bigint }[]) {
 }
 
 function errorMessage(error: unknown) {
-  if (typeof error === "object" && error && "message" in error) {
-    const message = String((error as { message: unknown }).message);
+  if (typeof error === "object" && error) {
+    const code = "code" in error ? String(error.code) : "";
+    if (code === "USER_CANCELLED" || code === "4001") {
+      return "The INJ Pass request was cancelled";
+    }
+    if (code === "POPUP_BLOCKED") {
+      return "The INJ Pass authorization popup was blocked";
+    }
+    if (code === "CONNECTION_TIMEOUT") {
+      return "INJ Pass connection timed out. Please try again.";
+    }
+    if (code === "WALLET_NOT_FOUND") {
+      return "No INJ Pass wallet is available for this account";
+    }
+    const message =
+      "message" in error ? String((error as { message: unknown }).message) : "";
     if (/user rejected|user denied/i.test(message)) {
-      return "The wallet request was cancelled";
+      return "The INJ Pass request was cancelled";
     }
     if (/insufficient funds/i.test(message)) return "Insufficient wallet balance";
-    return message.length > 140 ? `${message.slice(0, 140)}…` : message;
+    if (message) return message.length > 140 ? `${message.slice(0, 140)}…` : message;
   }
   return "The operation could not be completed. Please try again.";
 }
@@ -247,7 +253,13 @@ export default function Home() {
   const [amountMode, setAmountMode] = useState<AmountMode>("same");
   const [sameAmount, setSameAmount] = useState("");
   const [network, setNetwork] = useState<NetworkKey>("mainnet");
+  const [walletProvider, setWalletProvider] =
+    useState<Eip1193Provider | null>(null);
   const [account, setAccount] = useState("");
+  const [walletName, setWalletName] = useState("");
+  const [walletMode, setWalletMode] = useState<"standalone" | "miniapp" | "">(
+    "",
+  );
   const [walletChainId, setWalletChainId] = useState("");
   const [balance, setBalance] = useState<bigint | null>(null);
   const [estimatedFee, setEstimatedFee] = useState<bigint | null>(null);
@@ -310,8 +322,37 @@ export default function Home() {
     status !== "signing" &&
     status !== "connecting";
 
+  const adoptConnection = useCallback((connection: InjPassConnection) => {
+    setWalletProvider(connection.provider);
+    setAccount(connection.address);
+    setWalletName(connection.walletName || "INJ Pass");
+    setWalletMode(connection.mode);
+    setWalletChainId(`0x${connection.chainId.toString(16)}`);
+  }, []);
+
   useEffect(() => {
-    const provider = getProvider();
+    if (!isInjpassMiniApp()) return;
+    const provider = getInjpassEip1193();
+    return subscribeToInjpassHostSession((session) => {
+      if (session.authenticated && session.address && provider) {
+        adoptConnection({
+          provider,
+          address: session.address,
+          walletName: session.walletName,
+          chainId: session.chainId,
+          mode: "miniapp",
+        });
+        return;
+      }
+      setAccount("");
+      setWalletName("");
+      setBalance(null);
+      setConfirmed(false);
+    });
+  }, [adoptConnection]);
+
+  useEffect(() => {
+    const provider = walletProvider;
     if (!provider) return;
 
     const handleAccounts = (...args: unknown[]) => {
@@ -326,8 +367,8 @@ export default function Home() {
       setWalletChainId(String(args[0] ?? ""));
     };
 
-    provider.on?.("accountsChanged", handleAccounts);
-    provider.on?.("chainChanged", handleChain);
+    provider.on("accountsChanged", handleAccounts);
+    provider.on("chainChanged", handleChain);
     Promise.all([
       provider.request({ method: "eth_accounts" }),
       provider.request({ method: "eth_chainId" }),
@@ -339,30 +380,27 @@ export default function Home() {
       .catch(() => undefined);
 
     return () => {
-      provider.removeListener?.("accountsChanged", handleAccounts);
-      provider.removeListener?.("chainChanged", handleChain);
+      provider.removeListener("accountsChanged", handleAccounts);
+      provider.removeListener("chainChanged", handleChain);
     };
-  }, []);
+  }, [walletProvider]);
 
   useEffect(() => {
-    const provider = getProvider();
+    const provider = walletProvider;
     if (!provider || !account) return;
     provider
       .request({ method: "eth_getBalance", params: [account, "latest"] })
       .then((result) => setBalance(BigInt(String(result))))
       .catch(() => setBalance(null));
-  }, [account, walletChainId, txHash]);
-
-  useEffect(() => {
-    setEstimatedFee(null);
-    setConfirmed(false);
-  }, [amountMode, network, recipients, sameAmount]);
+  }, [account, walletChainId, txHash, walletProvider]);
 
   function updateRecipient(
     id: number,
     field: "address" | "amount",
     value: string,
   ) {
+    setEstimatedFee(null);
+    setConfirmed(false);
     setRecipients((current) =>
       current.map((recipient) =>
         recipient.id === id ? { ...recipient, [field]: value } : recipient,
@@ -371,6 +409,8 @@ export default function Home() {
   }
 
   function updateAddressList(value: string) {
+    setEstimatedFee(null);
+    setConfirmed(false);
     setAddressText(value);
     const lines = value
       .split(/\r?\n/)
@@ -410,6 +450,8 @@ export default function Home() {
   }
 
   function selectAmountMode(mode: AmountMode) {
+    setEstimatedFee(null);
+    setConfirmed(false);
     setAmountMode(mode);
     if (mode === "custom" && sameAmount) {
       setRecipients((current) =>
@@ -421,10 +463,12 @@ export default function Home() {
     }
   }
 
-  async function ensureNetwork(target: NetworkKey) {
-    const provider = getProvider();
+  async function ensureNetwork(
+    target: NetworkKey,
+    provider: Eip1193Provider | null = walletProvider,
+  ) {
     if (!provider) {
-      throw new Error("No EVM wallet detected. Install MetaMask to continue.");
+      throw new Error("Connect INJ Pass to continue.");
     }
     const targetNetwork = NETWORKS[target];
     try {
@@ -462,27 +506,58 @@ export default function Home() {
         throw error;
       }
     }
-    setWalletChainId(targetNetwork.chainId);
+    const activeChainId = String(
+      await provider.request({ method: "eth_chainId" }),
+    );
+    setWalletChainId(activeChainId);
+    if (activeChainId.toLowerCase() !== targetNetwork.chainId.toLowerCase()) {
+      throw new Error(
+        `INJ Pass is connected to chain ${activeChainId}; expected ${targetNetwork.chainId}.`,
+      );
+    }
   }
 
-  async function connectWallet() {
-    const provider = getProvider();
-    if (!provider) {
-      setStatus("error");
-      setNotice(
-        "No EVM wallet detected. Install MetaMask or use a wallet browser.",
-      );
-      return;
-    }
+  async function connectWallet(
+    target: NetworkKey = network,
+  ): Promise<InjPassConnection | null> {
     setStatus("connecting");
     setNotice("");
     try {
-      const accounts = (await provider.request({
-        method: "eth_requestAccounts",
-      })) as string[];
-      await ensureNetwork(network);
-      setAccount(accounts[0] ?? "");
+      const targetNetwork = NETWORKS[target];
+      const connection = await connectInjpass({
+        chainId: targetNetwork.chainIdDecimal,
+        rpcUrl: targetNetwork.rpcUrl,
+      });
+      adoptConnection(connection);
+      await ensureNetwork(target, connection.provider);
       setStatus("idle");
+      setNotice(
+        connection.mode === "miniapp"
+          ? "Connected to the active INJ Pass host wallet."
+          : "INJ Pass connected. Transactions will request passkey approval.",
+      );
+      return connection;
+    } catch (error) {
+      setStatus("error");
+      setNotice(errorMessage(error));
+      return null;
+    }
+  }
+
+  async function disconnectWallet() {
+    setStatus("connecting");
+    setNotice("");
+    try {
+      await disconnectInjpass();
+      setWalletProvider(null);
+      setAccount("");
+      setWalletName("");
+      setWalletMode("");
+      setWalletChainId("");
+      setBalance(null);
+      setConfirmed(false);
+      setStatus("idle");
+      setNotice("INJ Pass disconnected.");
     } catch (error) {
       setStatus("error");
       setNotice(errorMessage(error));
@@ -492,10 +567,12 @@ export default function Home() {
   async function changeNetwork(next: NetworkKey) {
     setNetwork(next);
     setEstimatedFee(null);
+    setConfirmed(false);
     setTxHash("");
     if (!account) return;
     try {
-      await ensureNetwork(next);
+      const connection = await connectWallet(next);
+      if (!connection) return;
       setNotice("");
       setStatus("idle");
     } catch (error) {
@@ -504,7 +581,7 @@ export default function Home() {
     }
   }
 
-  function buildTransaction() {
+  function buildTransaction(from = account) {
     if (!allEnteredRowsValid || readyRecipients.length === 0) {
       throw new Error("Fix every recipient address and amount before continuing");
     }
@@ -513,7 +590,7 @@ export default function Home() {
       value: recipient.amountWei ?? 0n,
     }));
     return {
-      from: account,
+      from,
       to: MULTICALL3,
       value: `0x${totalValue.toString(16)}`,
       data: encodeAggregate3Value(calls),
@@ -521,16 +598,19 @@ export default function Home() {
   }
 
   async function estimateTransaction() {
-    const provider = getProvider();
-    if (!provider || !account) {
-      await connectWallet();
-      return;
+    let provider = walletProvider;
+    let activeAccount = account;
+    if (!provider || !activeAccount) {
+      const connection = await connectWallet();
+      if (!connection) return;
+      provider = connection.provider;
+      activeAccount = connection.address;
     }
     setStatus("estimating");
     setNotice("");
     try {
-      await ensureNetwork(network);
-      const transaction = buildTransaction();
+      await ensureNetwork(network, provider);
+      const transaction = buildTransaction(activeAccount);
       const [gas, gasPrice] = await Promise.all([
         provider.request({
           method: "eth_estimateGas",
@@ -549,17 +629,20 @@ export default function Home() {
   }
 
   async function sendBatch() {
-    const provider = getProvider();
-    if (!provider) {
-      await connectWallet();
-      return;
+    let provider = walletProvider;
+    let activeAccount = account;
+    if (!provider || !activeAccount) {
+      const connection = await connectWallet();
+      if (!connection) return;
+      provider = connection.provider;
+      activeAccount = connection.address;
     }
     setStatus("signing");
     setNotice("");
     setTxHash("");
     try {
-      await ensureNetwork(network);
-      const transaction = buildTransaction();
+      await ensureNetwork(network, provider);
+      const transaction = buildTransaction(activeAccount);
       const hash = await provider.request({
         method: "eth_sendTransaction",
         params: [transaction],
@@ -600,9 +683,14 @@ export default function Home() {
               </button>
             ))}
           </div>
-          <button className="wallet-button" onClick={connectWallet} type="button">
+          <button
+            className="wallet-button"
+            onClick={account ? disconnectWallet : () => connectWallet()}
+            type="button"
+            title={account ? "Disconnect INJ Pass" : "Connect INJ Pass"}
+          >
             <span className="wallet-status" data-connected={Boolean(account)} />
-            {account ? shortenAddress(account) : "Connect wallet"}
+            {account ? `INJ Pass · ${shortenAddress(account)}` : "Connect INJ Pass"}
           </button>
         </div>
       </header>
@@ -828,11 +916,13 @@ export default function Home() {
                       id="same-amount"
                       inputMode="decimal"
                       value={sameAmount}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        setEstimatedFee(null);
+                        setConfirmed(false);
                         setSameAmount(
                           event.target.value.replace(/[^\d.]/g, ""),
-                        )
-                      }
+                        );
+                      }}
                       placeholder="0.00"
                       autoFocus
                     />
@@ -952,9 +1042,15 @@ export default function Home() {
           </div>
 
           <div className="balance-row">
-            <span>Wallet balance</span>
+            <span>{walletName || "INJ Pass"} balance</span>
             <b>{balance === null ? "—" : `${formatUnits(balance, 5)} INJ`}</b>
           </div>
+          {account && (
+            <div className="balance-row">
+              <span>Connection</span>
+              <b>{walletMode === "miniapp" ? "INJ Pass host" : "INJ Pass secure popup"}</b>
+            </div>
+          )}
           <div className="balance-row">
             <span>Estimated network fee</span>
             <b>
@@ -1014,7 +1110,7 @@ export default function Home() {
             </p>
           )}
           {step === 2 && !account && (
-            <p className="action-hint">Connect a wallet to simulate and send</p>
+            <p className="action-hint">Connect INJ Pass to simulate and send</p>
           )}
           {account && !isCorrectNetwork && (
             <button
@@ -1062,7 +1158,7 @@ export default function Home() {
         <span>NON-CUSTODIAL / NO PRIVATE KEY STORAGE</span>
         <p>
           INJ BATCH never takes custody. Address parsing and transaction
-          construction happen locally; your wallet provides the final signature.
+          construction happen locally; INJ Pass provides the final passkey-secured signature.
         </p>
         <span>BUILT FOR INJECTIVE EVM</span>
       </footer>
