@@ -1,0 +1,41 @@
+# Deploys INJ Batch to Cloudflare Pages.
+#   push to test -> inj-batch-test (connects to the INJ Pass test site)
+#   push to main -> inj-batch      (connects to injpass.com)
+#
+# Repository secrets: CLOUDFLARE_API_TOKEN (Pages: Edit), CLOUDFLARE_ACCOUNT_ID
+name: Deploy
+
+on:
+  push:
+    branches: [test, main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      PAGES_PROJECT: ${{ github.ref_name == 'main' && 'inj-batch' || 'inj-batch-test' }}
+      NEXT_PUBLIC_INJPASS_EMBED_URL: ${{ github.ref_name == 'main' && 'https://www.injpass.com/embed' || 'https://inj-pass-frontend-test.vercel.app/embed' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run test:unit
+      - run: npm run build:pages
+      # The Pages config carries the Worker's name; point it at the target project.
+      - run: node -e "const f='dist/pages/wrangler.json',fs=require('fs'),c=JSON.parse(fs.readFileSync(f));c.name=process.env.PAGES_PROJECT;fs.writeFileSync(f,JSON.stringify(c,null,2))"
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: dist/pages
+          command: pages deploy --no-bundle --project-name ${{ env.PAGES_PROJECT }} --branch main
